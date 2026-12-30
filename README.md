@@ -3,9 +3,11 @@
 Google Cloud starter for an Android-connected YouTube workflow. It can analyze
 public regional trending videos, produce original English or Hindi scripts,
 render a 23-minute 16:9 video and a 45-second vertical Short, generate titles,
-descriptions and tags, and publish both publicly. Public automation is disabled
-until explicitly enabled in Cloud Run. A UTC-day lock caps it at one run (one
-long video plus one Short) per day.
+descriptions and tags, and upload both as **unlisted**. When the separate
+24-hour public transition is enabled, Cloud Tasks schedules each video to
+become public 24 hours after upload. Both controls are disabled until
+configured in Cloud Run. A UTC-day lock caps it at one run (one long video
+plus one Short) per day.
 
 The system uses Gemini on Vertex AI, YouTube Data API, Google Cloud
 Text-to-Speech, FFmpeg, Cloud Storage and YouTube OAuth. It ranks available
@@ -31,6 +33,10 @@ public uploads.
 
 The original OHLC market-manifest workflow is also retained. Both workflows
 share the Google Cloud deployment and Android sign-in.
+
+Trend videos are uploaded as unlisted. Anyone with a video's link can watch it.
+If `PUBLIC_PUBLISH_ENABLED=true`, Cloud Tasks schedules each video to become
+public 24 hours after upload; otherwise, it remains unlisted.
 
 ## Android PWA sign-in
 
@@ -80,11 +86,25 @@ gcloud config set project "$PROJECT_ID"
 gcloud services enable \
   run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
   storage.googleapis.com texttospeech.googleapis.com secretmanager.googleapis.com \
-  cloudscheduler.googleapis.com youtube.googleapis.com identitytoolkit.googleapis.com \
+  cloudscheduler.googleapis.com cloudtasks.googleapis.com \
+  youtube.googleapis.com identitytoolkit.googleapis.com \
   aiplatform.googleapis.com
 
 gcloud iam service-accounts create "$RUNTIME_SA"
 gcloud iam service-accounts create youtube-scheduler
+gcloud tasks queues create youtube-publications --location="$REGION"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/cloudtasks.enqueuer"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+gcloud iam service-accounts add-iam-policy-binding \
+  "youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountUser"
+gcloud iam service-accounts add-iam-policy-binding \
+  "youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-cloudtasks.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountUser"
 gcloud storage buckets create "gs://${BUCKET}" \
   --location="$REGION" --uniform-bucket-level-access
 gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
@@ -141,7 +161,7 @@ schedule the manifest workflow.
 export SERVICE_URL="$(gcloud run services describe "$SERVICE" \
   --region="$REGION" --format='value(status.url)')"
 gcloud run services update "$SERVICE" --region="$REGION" \
-  --update-env-vars="JOB_OIDC_AUDIENCE=${SERVICE_URL}"
+  --update-env-vars="JOB_OIDC_AUDIENCE=${SERVICE_URL},SERVICE_URL=${SERVICE_URL},CLOUD_TASKS_QUEUE_LOCATION=${REGION},CLOUD_TASKS_QUEUE_NAME=youtube-publications"
 gcloud run services add-iam-policy-binding "$SERVICE" \
   --region="$REGION" \
   --member="serviceAccount:youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com" \
@@ -189,8 +209,8 @@ downloaded or generated stock footage.
    YouTube may restrict public uploads from unverified API projects; Google
    OAuth consent testing-mode refresh tokens can also expire. Complete any
    required verification before enabling the schedule.
-4. Update Cloud Run's trend settings. Enable the workflow for private testing
-   while keeping public publishing disabled:
+4. Update Cloud Run's trend settings. Enable the workflow for unlisted testing
+   while keeping automatic public conversion disabled:
 
    ```bash
    gcloud run services update "$SERVICE" --region="$REGION" \
@@ -203,9 +223,9 @@ downloaded or generated stock footage.
      --update-env-vars="AUTO_PUBLISH_ENABLED=true"
    ```
 
-5. The Cloud Scheduler identity and `roles/run.invoker` binding were created
-   above. Create one daily job at the desired UTC time (example: 09:00 UTC,
-   India, English, all categories):
+5. The Scheduler/Tasks identity and `roles/run.invoker` binding were created
+   above. Create the daily generator at the desired UTC time (example: 09:00
+   UTC, India, English, all categories):
 
    ```bash
    gcloud scheduler jobs create http youtube-trending-daily \
@@ -224,29 +244,35 @@ downloaded or generated stock footage.
    Change the JSON to `{"language":"hi","region_code":"IN","category_id":"0"}`
    for Hindi. Region uses a two-letter country code. Leave category as `0` to
    scan all popular categories; use a YouTube category ID to narrow it.
-6. Test authentication, quota, scripts, durations and OAuth with private
-   drafts, preferably on a non-production channel. Only after reviewing that
-   workflow, explicitly turn on public publishing:
+
+6. Test authentication, quota, scripts, durations and OAuth with unlisted
+   videos, preferably on a non-production channel. Only after reviewing the
+   workflow, explicitly enable the 24-hour public conversion:
 
    ```bash
    gcloud run services update "$SERVICE" --region="$REGION" \
      --update-env-vars="PUBLIC_PUBLISH_ENABLED=true"
    ```
 
-   The Android PWA will show whether public auto-publishing is enabled. Its
-   run-now button uses the same daily lock as Scheduler. A lock is reserved
+   The Android PWA will show whether the 24-hour public conversion is enabled.
+   Its run-now button uploads unlisted and uses the same daily lock as Scheduler.
+   A lock is reserved
    before processing to prevent duplicates; a failed run does not retry
    automatically that UTC day. Check Cloud Run logs and the private
    `automation/status/` and `automation/results/` objects before retrying the
    next day.
 
-Each successful run saves the generated MP4s, script, trend evidence and
-YouTube links in the private Cloud Storage bucket. Public posting requires both
-`AUTO_PUBLISH_ENABLED=true` and `PUBLIC_PUBLISH_ENABLED=true`; there is no
-per-video approval gate in public mode, and generated content can be wrong or
-unsuitable. Set `PUBLIC_PUBLISH_ENABLED=false` or pause the Scheduler job to
-stop automatic public posts. Google Cloud, Gemini, TTS and YouTube API
-quota/billing may apply.
+Each successful run saves the generated MP4s, script, trend evidence,
+publication times and YouTube links in the private Cloud Storage bucket.
+Cloud Tasks invokes the authenticated `/jobs/publish-video` endpoint at each
+scheduled time and retries transient failures. If either automation flag is
+turned off before a queued task runs, that video stays unlisted and the task
+finishes without publishing it; re-enabling the flag does not reschedule it.
+Scheduled public conversion requires both `AUTO_PUBLISH_ENABLED=true` and
+`PUBLIC_PUBLISH_ENABLED=true`; there is no per-video approval gate, and
+generated content can be wrong or unsuitable. Set
+`PUBLIC_PUBLISH_ENABLED=false` to keep videos unlisted. Google Cloud, Gemini,
+TTS and YouTube API quota/billing may apply.
 
 ## OAuth and optional private manifest uploads
 

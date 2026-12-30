@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from app.auth import require_firebase_user, require_scheduler_identity
-from app.automation import run_daily_automation
+from app.automation import publish_scheduled_video, run_daily_automation
 from app.market import analyze_market
 from app.render import render_videos
 from app.youtube import upload_private_video
@@ -31,6 +31,10 @@ class TrendingRunRequest(BaseModel):
     language: str = Field(default="en", pattern="^(en|hi)$")
     region_code: str = Field(default="IN", min_length=2, max_length=2)
     category_id: str | None = Field(default=None, pattern="^[0-9]+$")
+
+
+class PublishVideoRequest(BaseModel):
+    video_id: str = Field(min_length=6, max_length=20, pattern="^[A-Za-z0-9_-]+$")
 
 
 class Candle(BaseModel):
@@ -183,7 +187,24 @@ def latest_trending_run(
     blob = bucket.blob(f"automation/results/{run_date}.json")
     if not blob.exists():
         raise HTTPException(status_code=404, detail="No completed trend run today")
-    return json.loads(blob.download_as_bytes())
+    result = json.loads(blob.download_as_bytes())
+    for video in result.get("videos", {}).values():
+        video_id = video.get("youtube_video_id")
+        if not video_id:
+            continue
+        marker = bucket.blob(
+            f"automation/scheduled-public/published/{video_id}.json"
+        )
+        if marker.exists():
+            published_record = json.loads(marker.download_as_bytes())
+            video["privacy_status"] = "public"
+            video["published_at"] = published_record.get("published_at")
+    if result.get("videos") and all(
+        video.get("privacy_status") == "public"
+        for video in result["videos"].values()
+    ):
+        result["privacy_status"] = "public"
+    return result
 
 
 @app.post("/jobs/trending")
@@ -202,6 +223,14 @@ def run_scheduled_trending_job(
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/jobs/publish-video")
+def publish_scheduled_video_job(
+    request: PublishVideoRequest,
+    _scheduler: dict[str, Any] = Depends(require_scheduler_identity),
+) -> dict[str, Any]:
+    return publish_scheduled_video(request.video_id)
 
 
 @app.post("/jobs/render")

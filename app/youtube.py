@@ -9,7 +9,8 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+YOUTUBE_READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 
 
 def upload_private_video(
@@ -20,8 +21,8 @@ def upload_private_video(
     privacy_status: str = "private",
     language_code: str | None = None,
 ) -> str:
-    if privacy_status not in {"private", "public"}:
-        raise ValueError("privacy_status must be private or public")
+    if privacy_status not in {"private", "unlisted", "public"}:
+        raise ValueError("privacy_status must be private, unlisted, or public")
     project_id = os.environ["GOOGLE_CLOUD_PROJECT"]
     secret_name = os.environ["YOUTUBE_OAUTH_SECRET_NAME"]
     secret_path = (
@@ -34,7 +35,7 @@ def upload_private_video(
     credential_data = json.loads(payload)
     credentials = Credentials.from_authorized_user_info(
         credential_data,
-        scopes=[YOUTUBE_SCOPE],
+        scopes=[YOUTUBE_UPLOAD_SCOPE, YOUTUBE_READ_SCOPE],
     )
 
     youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
@@ -60,3 +61,44 @@ def upload_private_video(
     )
     response = request.execute()
     return str(response["id"])
+
+
+def publish_unlisted_video(video_id: str) -> None:
+    project_id = os.environ["GOOGLE_CLOUD_PROJECT"]
+    secret_name = os.environ["YOUTUBE_OAUTH_SECRET_NAME"]
+    secret_path = f"projects/{project_id}/secrets/{secret_name}/versions/latest"
+    secret_client = secretmanager.SecretManagerServiceClient()
+    payload = secret_client.access_secret_version(
+        request={"name": secret_path}
+    ).payload.data.decode("utf-8")
+    credentials = Credentials.from_authorized_user_info(
+        json.loads(payload),
+        scopes=[YOUTUBE_UPLOAD_SCOPE, YOUTUBE_READ_SCOPE],
+    )
+    youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
+    response = youtube.videos().list(part="status", id=video_id).execute()
+    items = response.get("items", [])
+    if not items:
+        raise ValueError(f"YouTube video {video_id} was not found")
+
+    current_status = items[0].get("status", {})
+    if current_status.get("privacyStatus") == "public":
+        return
+    writable_status_fields = {
+        "privacyStatus",
+        "license",
+        "embeddable",
+        "publicStatsViewable",
+        "selfDeclaredMadeForKids",
+        "containsSyntheticMedia",
+    }
+    status = {
+        key: value
+        for key, value in current_status.items()
+        if key in writable_status_fields
+    }
+    status["privacyStatus"] = "public"
+    youtube.videos().update(
+        part="status",
+        body={"id": video_id, "status": status},
+    ).execute()

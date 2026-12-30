@@ -45,6 +45,21 @@ function setTrendStatus(message, kind = "info") {
   trendStatus.dataset.kind = kind;
 }
 
+function trendPrivacySummary(result) {
+  const videos = Object.values(result.videos || {});
+  const publicCount = videos.filter((video) => video.privacy_status === "public").length;
+  if (publicCount === videos.length && videos.length > 0) {
+    return `Done: ${result.topic}. Both videos are public.`;
+  }
+  if (publicCount > 0) {
+    return `Done: ${result.topic}. ${publicCount} video is public; remaining video(s) are still unlisted.`;
+  }
+  if (result.videos?.long?.publish_at) {
+    return `Done: ${result.topic}. Videos are unlisted now and scheduled to become public after 24 hours.`;
+  }
+  return `Done: ${result.topic}. Videos are unlisted; automatic public transition is disabled.`;
+}
+
 async function apiRequest(path, options = {}) {
   if (!currentUser) {
     throw new Error("Sign in with your allowed Google account first.");
@@ -91,13 +106,22 @@ function showResults(payload) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.textContent = video.privacy_status === "public"
-        ? "Open published YouTube video"
-        : "Open private YouTube draft";
+        ? "Open public YouTube video"
+        : video.privacy_status === "unlisted"
+          ? "Open unlisted YouTube video"
+          : "Open private YouTube draft";
       item.append(link);
       const privacy = document.createElement("p");
-      privacy.textContent = video.privacy_status === "public"
-        ? "Published publicly."
-        : "Private — review it in YouTube Studio before publishing.";
+      if (video.privacy_status === "public") {
+        privacy.textContent = "Public on YouTube.";
+      } else if (video.privacy_status === "unlisted" && video.publish_at) {
+        privacy.textContent =
+          `Unlisted now; scheduled to become public ${new Date(video.publish_at).toLocaleString()}.`;
+      } else if (video.privacy_status === "unlisted") {
+        privacy.textContent = "Unlisted; automatic public transition is disabled.";
+      } else {
+        privacy.textContent = "Private — only your channel can view it.";
+      }
       item.append(privacy);
     } else {
       const note = document.createElement("p");
@@ -206,12 +230,7 @@ runTrendsButton.addEventListener("click", async () => {
       }),
     });
     showResults(result);
-    setTrendStatus(
-      result.privacy_status === "public"
-        ? `Done: ${result.topic}. Both videos were published publicly.`
-        : `Done: ${result.topic}. Both videos are private drafts for testing/review.`,
-      "success",
-    );
+    setTrendStatus(trendPrivacySummary(result), "success");
   } catch (error) {
     setTrendStatus(error.message || "Trend automation failed.", "error");
   } finally {
@@ -226,8 +245,8 @@ try {
   automationEnabled = configResponse.automation?.automation_enabled === true;
   $("#publish-mode").textContent = automationEnabled
     ? configResponse.automation?.public_auto_publish_enabled
-      ? "Public auto-publish enabled"
-      : "Private drafts only"
+      ? "Unlisted → public after 24h"
+      : "Unlisted; no auto-publication"
     : "Automation not configured";
   $("#publish-mode").dataset.enabled = String(
     configResponse.automation?.public_auto_publish_enabled === true,
@@ -258,18 +277,13 @@ try {
       setStatus("Signed in. Choose a market manifest to create video drafts.");
       if (!automationEnabled) {
         setTrendStatus(
-          "Enable AUTO_PUBLISH_ENABLED in Google Cloud to create private test drafts.",
+          "Enable AUTO_PUBLISH_ENABLED in Google Cloud to create unlisted videos.",
         );
       } else {
         try {
           const latest = await apiRequest("/api/trending/latest");
           showResults(latest);
-          setTrendStatus(
-            latest.privacy_status === "public"
-              ? `Today's run published publicly: ${latest.topic}`
-              : `Today's private drafts are ready: ${latest.topic}`,
-            "success",
-          );
+          setTrendStatus(trendPrivacySummary(latest), "success");
         } catch (error) {
           if (error.message.includes("No completed trend run today")) {
             setTrendStatus("No trend run has completed today.");

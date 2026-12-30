@@ -62,6 +62,12 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(client.post("/api/trending/run", json={}).status_code, 401)
         self.assertEqual(client.get("/api/trending/latest").status_code, 401)
         self.assertEqual(client.post("/jobs/trending", json={}).status_code, 401)
+        self.assertEqual(
+            client.post(
+                "/jobs/publish-video", json={"video_id": "video-id"}
+            ).status_code,
+            401,
+        )
 
     def test_pwa_is_served_and_public_mode_is_separately_configurable(self):
         environment = {
