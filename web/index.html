@@ -64,6 +64,53 @@
         <p id="status" class="status" role="status" aria-live="polite">Sign in with your allowed Google account to start.</p>
       </section>
 
+      <section class="card automation-card" aria-labelledby="automation-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">DAILY TREND AUTOMATION</p>
+            <h2 id="automation-heading">Trending video run</h2>
+          </div>
+          <span id="publish-mode" class="mode-badge">Loading setup</span>
+        </div>
+        <p class="automation-copy">
+          Analyze public trending-video signals, write original scripts, and create
+          a 23-minute landscape video plus a 45-second Short. When enabled, both
+          upload publicly; one run per UTC day. Visuals use original chapter-card
+          slides rather than downloaded footage.
+        </p>
+        <div class="settings-grid">
+          <label class="field">
+            <span>Language</span>
+            <select id="trend-language">
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Trend region</span>
+            <input id="trend-region" type="text" maxlength="2" value="IN"
+              autocapitalize="characters" aria-describedby="region-help">
+            <small id="region-help">Two-letter country code, e.g. IN or US.</small>
+          </label>
+          <label class="field">
+            <span>Category ID (optional)</span>
+            <input id="trend-category" type="text" inputmode="numeric"
+              placeholder="All categories">
+          </label>
+        </div>
+        <div class="public-warning">
+          Videos stay private unless you separately enable public publishing
+          in Google Cloud. Public videos publish without manual review and may
+          contain errors.
+        </div>
+        <button id="run-trends" class="button button-primary" type="button" disabled>
+          Run today’s trend automation
+        </button>
+        <p id="trend-status" class="status" role="status" aria-live="polite">
+          Sign in and configure public auto-publishing to run this workflow.
+        </p>
+      </section>
+
       <section id="results-card" class="card results-card" aria-labelledby="results-heading" hidden>
         <p class="eyebrow">JOB OUTPUT</p>
         <h2 id="results-heading">Your video drafts</h2>

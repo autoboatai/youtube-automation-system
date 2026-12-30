@@ -12,10 +12,12 @@ const status = $("#status");
 const signInButton = $("#sign-in");
 const signOutButton = $("#sign-out");
 const createButton = $("#create-job");
+const runTrendsButton = $("#run-trends");
 const manifestInput = $("#manifest");
 const resultsCard = $("#results-card");
 let auth;
 let currentUser;
+let automationEnabled = false;
 
 const demoManifest = {
   title: "Sample weekly market review",
@@ -35,6 +37,12 @@ const demoManifest = {
 function setStatus(message, kind = "info") {
   status.textContent = message;
   status.dataset.kind = kind;
+}
+
+function setTrendStatus(message, kind = "info") {
+  const trendStatus = $("#trend-status");
+  trendStatus.textContent = message;
+  trendStatus.dataset.kind = kind;
 }
 
 async function apiRequest(path, options = {}) {
@@ -64,22 +72,32 @@ function showResults(payload) {
     const item = document.createElement("article");
     item.className = "result-item";
     const heading = document.createElement("h3");
-    heading.textContent = aspect === "short" ? "Vertical Short (9:16)" : "Landscape video (16:9)";
+    heading.textContent = aspect === "short"
+      ? "Vertical Short (9:16)"
+      : aspect === "long"
+        ? "Long video (16:9)"
+        : aspect;
     item.append(heading);
 
-    const storage = document.createElement("p");
-    storage.textContent = `Cloud Storage: ${video.storage_uri}`;
-    item.append(storage);
+    if (video.storage_uri) {
+      const storage = document.createElement("p");
+      storage.textContent = `Cloud Storage: ${video.storage_uri}`;
+      item.append(storage);
+    }
 
     if (video.youtube_url) {
       const link = document.createElement("a");
       link.href = video.youtube_url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = "Open private YouTube draft";
+      link.textContent = video.privacy_status === "public"
+        ? "Open published YouTube video"
+        : "Open private YouTube draft";
       item.append(link);
       const privacy = document.createElement("p");
-      privacy.textContent = "Private — review it in YouTube Studio before publishing.";
+      privacy.textContent = video.privacy_status === "public"
+        ? "Published publicly."
+        : "Private — review it in YouTube Studio before publishing.";
       item.append(privacy);
     } else {
       const note = document.createElement("p");
@@ -87,6 +105,34 @@ function showResults(payload) {
       item.append(note);
     }
     results.append(item);
+  }
+  if (payload.source_trends?.length) {
+    const sources = document.createElement("article");
+    sources.className = "result-item";
+    const heading = document.createElement("h3");
+    heading.textContent = "Trend signals used";
+    sources.append(heading);
+    for (const trend of payload.source_trends) {
+      const link = document.createElement("a");
+      link.href = trend.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = `${trend.title} — ${Number(trend.views).toLocaleString()} views`;
+      const row = document.createElement("p");
+      row.append(link);
+      sources.append(row);
+    }
+    results.append(sources);
+  }
+  if (payload.generated_script) {
+    const details = document.createElement("details");
+    details.className = "result-item";
+    const summary = document.createElement("summary");
+    summary.textContent = "View generated titles and scripts";
+    const pre = document.createElement("pre");
+    pre.textContent = JSON.stringify(payload.generated_script, null, 2);
+    details.append(summary, pre);
+    results.append(details);
   }
   resultsCard.hidden = false;
 }
@@ -141,16 +187,65 @@ createButton.addEventListener("click", async () => {
   }
 });
 
+runTrendsButton.addEventListener("click", async () => {
+  runTrendsButton.disabled = true;
+  resultsCard.hidden = true;
+  setTrendStatus("Starting the public trend scan, script generation, narration and uploads. This can take a while.", "info");
+  try {
+    const region = $("#trend-region").value.trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(region)) {
+      throw new Error("Enter a two-letter country code such as IN or US.");
+    }
+    const category = $("#trend-category").value.trim();
+    const result = await apiRequest("/api/trending/run", {
+      method: "POST",
+      body: JSON.stringify({
+        language: $("#trend-language").value,
+        region_code: region,
+        ...(category ? { category_id: category } : {}),
+      }),
+    });
+    showResults(result);
+    setTrendStatus(
+      result.privacy_status === "public"
+        ? `Done: ${result.topic}. Both videos were published publicly.`
+        : `Done: ${result.topic}. Both videos are private drafts for testing/review.`,
+      "success",
+    );
+  } catch (error) {
+    setTrendStatus(error.message || "Trend automation failed.", "error");
+  } finally {
+    runTrendsButton.disabled = !currentUser || !automationEnabled;
+  }
+});
+
 try {
   const response = await fetch("/api/config");
   const configResponse = await response.json();
   if (!response.ok) throw new Error(configResponse.detail || "Sign-in is not configured.");
+  automationEnabled = configResponse.automation?.automation_enabled === true;
+  $("#publish-mode").textContent = automationEnabled
+    ? configResponse.automation?.public_auto_publish_enabled
+      ? "Public auto-publish enabled"
+      : "Private drafts only"
+    : "Automation not configured";
+  $("#publish-mode").dataset.enabled = String(
+    configResponse.automation?.public_auto_publish_enabled === true,
+  );
+  $("#trend-region").value = configResponse.automation?.default_region || "IN";
+  $("#trend-language").value = configResponse.automation?.default_language || "en";
+  if (!automationEnabled) {
+    setTrendStatus(
+      "Configure Gemini, YouTube OAuth, and AUTO_PUBLISH_ENABLED=true to enable this workflow.",
+    );
+  }
   auth = getAuth(initializeApp(configResponse.firebase));
   onAuthStateChanged(auth, async (user) => {
     currentUser = user;
     signInButton.hidden = Boolean(user);
     signOutButton.hidden = !user;
     createButton.disabled = !user;
+    runTrendsButton.disabled = !user || !automationEnabled;
     if (!user) {
       $("#account-label").textContent = "Not signed in";
       setStatus("Sign in with your allowed Google account to start.");
@@ -161,6 +256,28 @@ try {
       const profile = await apiRequest("/api/me");
       $("#account-label").textContent = profile.email;
       setStatus("Signed in. Choose a market manifest to create video drafts.");
+      if (!automationEnabled) {
+        setTrendStatus(
+          "Enable AUTO_PUBLISH_ENABLED in Google Cloud to create private test drafts.",
+        );
+      } else {
+        try {
+          const latest = await apiRequest("/api/trending/latest");
+          showResults(latest);
+          setTrendStatus(
+            latest.privacy_status === "public"
+              ? `Today's run published publicly: ${latest.topic}`
+              : `Today's private drafts are ready: ${latest.topic}`,
+            "success",
+          );
+        } catch (error) {
+          if (error.message.includes("No completed trend run today")) {
+            setTrendStatus("No trend run has completed today.");
+          } else {
+            setTrendStatus(error.message, "error");
+          }
+        }
+      }
     } catch (error) {
       await signOut(auth);
       setStatus(error.message, "error");

@@ -1,14 +1,19 @@
-# YouTube Market Video Automation
+# YouTube Trend-to-Video Automation
 
-Google Cloud starter for producing an educational market-analysis video in both
-vertical (9:16) and landscape (16:9) formats, storing both files in Cloud
-Storage, and optionally uploading them to YouTube as **private** videos.
+Google Cloud starter for an Android-connected YouTube workflow. It can analyze
+public regional trending videos, produce original English or Hindi scripts,
+render a 23-minute 16:9 video and a 45-second vertical Short, generate titles,
+descriptions and tags, and publish both publicly. Public automation is disabled
+until explicitly enabled in Cloud Run. A UTC-day lock caps it at one run (one
+long video plus one Short) per day.
 
-The first version uses OHLC candle data supplied in a JSON manifest. It does
-not select trades, make price forecasts, or fetch market data from a provider.
-Review the data and every video before making it public. This project is a
-starter, not a deployed service; no cloud resources or YouTube access have been
-created.
+The system uses Gemini on Vertex AI, YouTube Data API, Google Cloud
+Text-to-Speech, FFmpeg, Cloud Storage and YouTube OAuth. It ranks available
+popular videos by recent views-per-hour and view count; it does not guarantee
+that a topic will continue trending or that videos will receive views. Scripts
+must be original, and generated claims may still be inaccurate. Review policy,
+copyright, licensing and AI disclosure requirements before enabling automatic
+public uploads.
 
 ## What it does
 
@@ -21,12 +26,11 @@ created.
 4. Stores both MP4 files in a private Cloud Storage bucket.
 5. When `upload_to_youtube` is explicitly `true` and YouTube OAuth is set up,
    uploads both videos with YouTube privacy set to `private`.
-6. Provides an installable Android PWA for Google sign-in, submitting market
-   manifests, and viewing job results.
+6. Provides an installable Android PWA to choose the region/language, trigger
+   the daily workflow and view the generated scripts, source trends and videos.
 
-This initial version uses template-based narration, not an LLM. Replace or
-extend the market-data input and narration logic only after selecting trusted
-providers and reviewing their licensing and cost.
+The original OHLC market-manifest workflow is also retained. Both workflows
+share the Google Cloud deployment and Android sign-in.
 
 ## Android PWA sign-in
 
@@ -50,6 +54,11 @@ are still protected: the mobile job endpoint requires a verified, allowlisted
 Firebase user, and scheduled jobs require a Google OIDC token from the
 configured Scheduler service account.
 
+The Android trend control is a **run-now** control, not a schedule editor. A
+Cloud Scheduler job runs the daily workflow automatically; an Android run-now
+uses the same daily lock and therefore prevents another scheduled or manual run
+that UTC day.
+
 ## Deploy to Google Cloud
 
 Prerequisites: a Google Cloud project with billing enabled, `gcloud`, Docker,
@@ -71,7 +80,8 @@ gcloud config set project "$PROJECT_ID"
 gcloud services enable \
   run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
   storage.googleapis.com texttospeech.googleapis.com secretmanager.googleapis.com \
-  cloudscheduler.googleapis.com youtube.googleapis.com identitytoolkit.googleapis.com
+  cloudscheduler.googleapis.com youtube.googleapis.com identitytoolkit.googleapis.com \
+  aiplatform.googleapis.com
 
 gcloud iam service-accounts create "$RUNTIME_SA"
 gcloud iam service-accounts create youtube-scheduler
@@ -86,6 +96,9 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/texttospeech.user"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/aiplatform.user"
 
 gcloud artifacts repositories create youtube \
   --repository-format=docker --location="$REGION"
@@ -103,32 +116,26 @@ gcloud run deploy "$SERVICE" \
   --allow-unauthenticated \
   --timeout=3600 \
   --memory=2Gi \
-  --set-env-vars="VIDEO_BUCKET=${BUCKET},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},FIREBASE_API_KEY=${FIREBASE_API_KEY},FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN},FIREBASE_PROJECT_ID=${PROJECT_ID},FIREBASE_APP_ID=${FIREBASE_APP_ID},ALLOWED_EMAILS=${ALLOWED_EMAIL},SCHEDULER_SERVICE_ACCOUNT_EMAIL=youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com"
+  --set-env-vars="VIDEO_BUCKET=${BUCKET},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},FIREBASE_API_KEY=${FIREBASE_API_KEY},FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN},FIREBASE_PROJECT_ID=${PROJECT_ID},FIREBASE_APP_ID=${FIREBASE_APP_ID},ALLOWED_EMAILS=${ALLOWED_EMAIL},SCHEDULER_SERVICE_ACCOUNT_EMAIL=youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com,AUTO_PUBLISH_ENABLED=false,PUBLIC_PUBLISH_ENABLED=false,TREND_REGION=IN,TREND_LANGUAGE=en,VERTEX_AI_LOCATION=global,GEMINI_MODEL=gemini-2.5-flash"
 ```
 
 Replace the Firebase values and allowlisted email before deploying. Firebase
 web settings are public client configuration, not passwords; the server
 enforces the email allowlist and Firebase token checks.
 
-Upload or replace the manifest with fresh data at the URI you plan to schedule.
-This starter does not fetch a market-data feed; a scheduled job processes the
-manifest as it exists at run time. Use the authenticated `/jobs/render` endpoint
-for a direct request, or `/jobs/run` with a `gs://bucket/path/manifest.json`
-request body. Upload the sample manifest to the bucket with:
+This starter does not fetch a market-data feed. Use the authenticated
+`/jobs/render` endpoint for a direct request, or `/jobs/run` with a
+`gs://bucket/path/manifest.json` request body. Upload the sample manifest to
+the bucket with:
 
 ```bash
 gcloud storage cp examples/daily_manifest.json \
   "gs://${BUCKET}/manifests/daily.json"
 ```
 
-For a weekday 09:00 UTC schedule:
-
-```json
-{"manifest_uri":"gs://your-bucket/manifests/daily.json"}
-```
-
-Create a dedicated scheduler identity, grant it access to invoke this service,
-then create the Scheduler job:
+Create a dedicated scheduler identity and grant it access to invoke this
+service. The setup below prepares Cloud Scheduler authentication; it does not
+schedule the manifest workflow.
 
 ```bash
 export SERVICE_URL="$(gcloud run services describe "$SERVICE" \
@@ -139,23 +146,109 @@ gcloud run services add-iam-policy-binding "$SERVICE" \
   --region="$REGION" \
   --member="serviceAccount:youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/run.invoker"
-gcloud scheduler jobs create http youtube-market-videos \
-  --location="$REGION" \
-  --schedule="0 9 * * 1-5" \
-  --time-zone="Etc/UTC" \
-  --uri="${SERVICE_URL}/jobs/run" \
-  --http-method=POST \
-  --headers="Content-Type=application/json" \
-  --message-body="{\"manifest_uri\":\"gs://${BUCKET}/manifests/daily.json\"}" \
-  --oidc-service-account="youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --oidc-token-audience="$SERVICE_URL"
 ```
 
-Keep manifest files in a private bucket. The runtime service account needs
-permission to read manifests and write generated videos. Restrict identities
-and IAM roles to the smallest required resource scope.
+Keep manifest files and generated videos in a private bucket. The runtime
+service account needs permission to read manifests and create generated videos
+and automation results. Restrict identities and IAM roles to the smallest
+required resource scope.
 
-## Optional private YouTube uploads
+## Enable daily trend-to-video publishing
+
+The workflow uses top public YouTube popularity signals in the chosen country
+(and optional category). It ranks videos by views per hour and views, then
+passes a small set of their public titles/metadata/URLs to Gemini to select a
+topic. The source videos are not downloaded or transcribed. Gemini is
+instructed to write a distinct, original educational explainer rather than
+copying or summarizing a source video. It generates a long script and a separate
+Short, plus metadata. Google TTS supports English (`en`) and Hindi (`hi`); the
+renderer targets 23:00 and 00:45, and rejects scripts that would require
+extreme speaking-speed changes. Visuals are original chapter-card slides, not
+downloaded or generated stock footage.
+
+1. Enable Google as a Firebase login provider as described above. In Vertex AI,
+   ensure Gemini is available in the selected location and review its pricing.
+2. Configure a YouTube OAuth consent screen and desktop OAuth client. Run
+   `python scripts/oauth_authorize.py` again on a trusted machine and grant
+   **YouTube upload and YouTube read-only** scopes. This read scope is necessary
+   for the popular-video query. Put the newly generated authorized-user JSON in
+   a new Secret Manager secret version:
+
+   ```bash
+   python scripts/oauth_authorize.py
+   if ! gcloud secrets describe youtube-oauth-json >/dev/null 2>&1; then
+     gcloud secrets create youtube-oauth-json --replication-policy=automatic
+   fi
+   gcloud secrets versions add youtube-oauth-json --data-file=token.json
+   ```
+
+   Grant the Cloud Run runtime service account access to that secret using the
+   command in the OAuth section below. Older upload-only tokens must be
+   reauthorized to add read access.
+3. Confirm YouTube upload permissions and API quota for the Cloud project.
+   YouTube may restrict public uploads from unverified API projects; Google
+   OAuth consent testing-mode refresh tokens can also expire. Complete any
+   required verification before enabling the schedule.
+4. Update Cloud Run's trend settings. Enable the workflow for private testing
+   while keeping public publishing disabled:
+
+   ```bash
+   gcloud run services update "$SERVICE" --region="$REGION" \
+     --update-env-vars="YOUTUBE_OAUTH_SECRET_NAME=youtube-oauth-json,TREND_REGION=IN,TREND_LANGUAGE=en,AUTO_PUBLISH_ENABLED=false,PUBLIC_PUBLISH_ENABLED=false"
+   gcloud secrets add-iam-policy-binding youtube-oauth-json \
+     --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+     --role="roles/secretmanager.secretAccessor" \
+     --project="$PROJECT_ID"
+   gcloud run services update "$SERVICE" --region="$REGION" \
+     --update-env-vars="AUTO_PUBLISH_ENABLED=true"
+   ```
+
+5. The Cloud Scheduler identity and `roles/run.invoker` binding were created
+   above. Create one daily job at the desired UTC time (example: 09:00 UTC,
+   India, English, all categories):
+
+   ```bash
+   gcloud scheduler jobs create http youtube-trending-daily \
+     --location="$REGION" \
+     --schedule="0 9 * * *" \
+     --time-zone="Etc/UTC" \
+     --uri="${SERVICE_URL}/jobs/trending" \
+     --http-method=POST \
+     --headers="Content-Type=application/json" \
+     --attempt-deadline=1800s \
+     --message-body='{"language":"en","region_code":"IN","category_id":"0"}' \
+     --oidc-service-account="youtube-scheduler@${PROJECT_ID}.iam.gserviceaccount.com" \
+     --oidc-token-audience="$SERVICE_URL"
+   ```
+
+   Change the JSON to `{"language":"hi","region_code":"IN","category_id":"0"}`
+   for Hindi. Region uses a two-letter country code. Leave category as `0` to
+   scan all popular categories; use a YouTube category ID to narrow it.
+6. Test authentication, quota, scripts, durations and OAuth with private
+   drafts, preferably on a non-production channel. Only after reviewing that
+   workflow, explicitly turn on public publishing:
+
+   ```bash
+   gcloud run services update "$SERVICE" --region="$REGION" \
+     --update-env-vars="PUBLIC_PUBLISH_ENABLED=true"
+   ```
+
+   The Android PWA will show whether public auto-publishing is enabled. Its
+   run-now button uses the same daily lock as Scheduler. A lock is reserved
+   before processing to prevent duplicates; a failed run does not retry
+   automatically that UTC day. Check Cloud Run logs and the private
+   `automation/status/` and `automation/results/` objects before retrying the
+   next day.
+
+Each successful run saves the generated MP4s, script, trend evidence and
+YouTube links in the private Cloud Storage bucket. Public posting requires both
+`AUTO_PUBLISH_ENABLED=true` and `PUBLIC_PUBLISH_ENABLED=true`; there is no
+per-video approval gate in public mode, and generated content can be wrong or
+unsuitable. Set `PUBLIC_PUBLISH_ENABLED=false` or pause the Scheduler job to
+stop automatic public posts. Google Cloud, Gemini, TTS and YouTube API
+quota/billing may apply.
+
+## OAuth and optional private manifest uploads
 
 Uploads are disabled in the sample manifest. YouTube requires a user OAuth
 consent flow; a Google Cloud service account alone cannot upload to a personal
@@ -167,7 +260,8 @@ YouTube channel.
 2. On a trusted machine, install `requirements.txt`, place the downloaded OAuth
    client file at `client_secret.json`, and run
    `python scripts/oauth_authorize.py`. Complete consent as the channel owner.
-   The script writes a private `token.json`; do not commit either JSON file.
+   The script requests YouTube upload and read-only scopes and writes a private
+   `token.json`; do not commit either JSON file.
 3. Create the Secret Manager secret and add the token:
 
    ```bash
@@ -188,9 +282,10 @@ YouTube channel.
      --update-env-vars="YOUTUBE_OAUTH_SECRET_NAME=youtube-oauth-json"
    ```
 
-5. Set `upload_to_youtube` to `true` only in a reviewed manifest. The service
-   uploads each format as a private video. Review it in YouTube Studio and
-   publish it manually when ready.
+5. Set `upload_to_youtube` to `true` in a manifest only if you want that
+   manifest-based workflow to upload private videos. Review them in YouTube
+   Studio and publish them manually. This path does not change the
+   trend-automation workflow's public privacy setting.
 
 OAuth refresh tokens are sensitive credentials. Rotate/revoke them if exposed.
 The repo contains no credentials. The YouTube API may apply quotas or additional
@@ -220,6 +315,7 @@ python -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
 python -m unittest discover -s tests
+python scripts/generate_pwa_icons.py
 docker build -t youtube-market-video .
 ```
 

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from app.auth import require_firebase_user, require_scheduler_identity
+from app.automation import run_daily_automation
 from app.market import analyze_market
 from app.render import render_videos
 from app.youtube import upload_private_video
@@ -23,6 +25,12 @@ app = FastAPI(title="YouTube Market Video Automation", version="0.1.0")
 
 class RunRequest(BaseModel):
     manifest_uri: str
+
+
+class TrendingRunRequest(BaseModel):
+    language: str = Field(default="en", pattern="^(en|hi)$")
+    region_code: str = Field(default="IN", min_length=2, max_length=2)
+    category_id: str | None = Field(default=None, pattern="^[0-9]+$")
 
 
 class Candle(BaseModel):
@@ -114,7 +122,18 @@ def web_config() -> dict[str, Any]:
     }
     if not all(config.values()):
         raise HTTPException(status_code=503, detail="Mobile sign-in is not configured")
-    return {"firebase": config}
+    return {
+        "firebase": config,
+        "automation": {
+            "automation_enabled": os.getenv("AUTO_PUBLISH_ENABLED", "").lower() == "true",
+            "public_auto_publish_enabled": (
+                os.getenv("AUTO_PUBLISH_ENABLED", "").lower() == "true"
+                and os.getenv("PUBLIC_PUBLISH_ENABLED", "").lower() == "true"
+            ),
+            "default_region": os.getenv("TREND_REGION", "IN").upper(),
+            "default_language": os.getenv("TREND_LANGUAGE", "en"),
+        },
+    }
 
 
 @app.get("/api/me")
@@ -135,6 +154,54 @@ def run_job(
         return _process(manifest)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/trending/run")
+def run_trending_from_mobile(
+    request: TrendingRunRequest,
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    try:
+        return run_daily_automation(
+            language=request.language,
+            region_code=request.region_code,
+            category_id=request.category_id,
+        )
+    except ValueError as exc:
+        status_code = 409 if "already claimed" in str(exc) else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/trending/latest")
+def latest_trending_run(
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    run_date = datetime.now(timezone.utc).date().isoformat()
+    bucket = storage.Client().bucket(os.environ["VIDEO_BUCKET"])
+    blob = bucket.blob(f"automation/results/{run_date}.json")
+    if not blob.exists():
+        raise HTTPException(status_code=404, detail="No completed trend run today")
+    return json.loads(blob.download_as_bytes())
+
+
+@app.post("/jobs/trending")
+def run_scheduled_trending_job(
+    request: TrendingRunRequest,
+    _scheduler: dict[str, Any] = Depends(require_scheduler_identity),
+) -> dict[str, Any]:
+    try:
+        return run_daily_automation(
+            language=request.language,
+            region_code=request.region_code,
+            category_id=request.category_id,
+        )
+    except ValueError as exc:
+        status_code = 409 if "already claimed" in str(exc) else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.post("/jobs/render")

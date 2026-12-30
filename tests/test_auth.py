@@ -3,9 +3,13 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from firebase_admin import auth as firebase_auth
 
 from app.auth import require_firebase_user, require_scheduler_identity
+from app.main import app
+
+client = TestClient(app)
 
 
 class AuthTests(unittest.TestCase):
@@ -53,6 +57,28 @@ class AuthTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 require_scheduler_identity("Bearer test-token")
         self.assertEqual(error.exception.status_code, 403)
+
+    def test_public_trending_endpoints_require_identity(self):
+        self.assertEqual(client.post("/api/trending/run", json={}).status_code, 401)
+        self.assertEqual(client.get("/api/trending/latest").status_code, 401)
+        self.assertEqual(client.post("/jobs/trending", json={}).status_code, 401)
+
+    def test_pwa_is_served_and_public_mode_is_separately_configurable(self):
+        environment = {
+            "FIREBASE_API_KEY": "web-key",
+            "FIREBASE_AUTH_DOMAIN": "example.firebaseapp.com",
+            "FIREBASE_PROJECT_ID": "example",
+            "FIREBASE_APP_ID": "web-app",
+            "AUTO_PUBLISH_ENABLED": "true",
+            "PUBLIC_PUBLISH_ENABLED": "false",
+        }
+        with patch.dict(os.environ, environment):
+            page = client.get("/")
+            config = client.get("/api/config")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Trending video run", page.text)
+        self.assertTrue(config.json()["automation"]["automation_enabled"])
+        self.assertFalse(config.json()["automation"]["public_auto_publish_enabled"])
 
 
 if __name__ == "__main__":

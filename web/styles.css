@@ -20,7 +20,8 @@ body {
 
 button,
 textarea,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -162,6 +163,69 @@ a:focus-visible {
   font-size: 0.85rem;
 }
 
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.settings-grid .field {
+  margin-bottom: 0.35rem;
+}
+
+.settings-grid input,
+.settings-grid select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #3a4b63;
+  border-radius: 0.7rem;
+  background: #0b1220;
+  color: #f8fafc;
+}
+
+.settings-grid small {
+  color: #aebdd0;
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.automation-card {
+  margin-top: 1rem;
+}
+
+.automation-copy {
+  margin: 0 0 1rem;
+  color: #bdc9d8;
+  line-height: 1.55;
+}
+
+.mode-badge {
+  flex: none;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #36516d;
+  border-radius: 999px;
+  color: #bfdbfe;
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.mode-badge[data-enabled="true"] {
+  border-color: #166534;
+  color: #86efac;
+}
+
+.public-warning {
+  margin: 1rem 0;
+  padding: 0.8rem;
+  border-left: 3px solid #fbbf24;
+  border-radius: 0.25rem;
+  background: #2a2415;
+  color: #fde68a;
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
 .upload-option {
   display: flex;
   align-items: flex-start;
@@ -274,6 +338,23 @@ a:focus-visible {
   color: #93c5fd;
 }
 
+.result-item pre {
+  max-height: 28rem;
+  overflow: auto;
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.result-item summary {
+  color: #e2e8f0;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .disclaimer {
   margin: 1.25rem 0 0;
   color: #8797ac;
@@ -304,5 +385,10 @@ a:focus-visible {
 
   main {
     padding-top: 2rem;
+  }
+
+  .settings-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
   }
 }
