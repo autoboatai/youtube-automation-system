@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException
 from google.cloud import storage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from fastapi.staticfiles import StaticFiles
 
 from app.auth import require_firebase_user, require_scheduler_identity
@@ -39,10 +39,10 @@ class PublishVideoRequest(BaseModel):
 
 class Candle(BaseModel):
     timestamp: str
-    open: float = Field(gt=0)
-    high: float = Field(gt=0)
-    low: float = Field(gt=0)
-    close: float = Field(gt=0)
+    open: float = Field(gt=0, allow_inf_nan=False)
+    high: float = Field(gt=0, allow_inf_nan=False)
+    low: float = Field(gt=0, allow_inf_nan=False)
+    close: float = Field(gt=0, allow_inf_nan=False)
 
 
 class VideoManifest(BaseModel):
@@ -50,8 +50,19 @@ class VideoManifest(BaseModel):
     symbol: str = Field(min_length=1, max_length=30)
     candles: list[Candle] = Field(min_length=5, max_length=500)
     description: str = ""
-    tags: list[str] = Field(default_factory=list, max_length=20)
+    tags: list[str] = Field(default_factory=list, max_length=15)
     upload_to_youtube: bool = False
+
+    @field_validator("tags")
+    @classmethod
+    def validate_youtube_tags(cls, tags: list[str]) -> list[str]:
+        normalized = [tag.strip() for tag in tags]
+        if any(not tag for tag in normalized):
+            raise ValueError("tags must not contain empty values")
+        total_length = sum(map(len, normalized)) + max(0, len(normalized) - 1)
+        if total_length > 500:
+            raise ValueError("YouTube tags must total no more than 500 characters")
+        return normalized
 
 
 def _read_manifest(uri: str) -> dict[str, Any]:

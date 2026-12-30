@@ -60,7 +60,7 @@ class TrendingScriptTests(unittest.TestCase):
         self.assertTrue(all(len(chunk) <= MAX_TTS_CHARS for chunk in chunks))
         self.assertEqual(" ".join(chunks).replace("  ", " "), text.strip())
 
-    def test_trends_are_ranked_by_recent_view_velocity(self):
+    def test_trends_are_ranked_by_average_views_per_hour(self):
         now = datetime.now(timezone.utc)
         youtube = unittest.mock.Mock()
         youtube.videos.return_value.list.return_value.execute.return_value = {
@@ -86,6 +86,7 @@ class TrendingScriptTests(unittest.TestCase):
         with patch("app.trending.youtube_client", return_value=youtube):
             trends = discover_trends("IN")
         self.assertEqual(trends[0]["video_id"], "newer")
+        self.assertIn("average_views_per_hour", trends[0])
         call_kwargs = youtube.videos.return_value.list.call_args.kwargs
         self.assertEqual(call_kwargs["chart"], "mostPopular")
         self.assertEqual(call_kwargs["regionCode"], "IN")

@@ -11,11 +11,12 @@ plus one Short) per day.
 
 The system uses Gemini on Vertex AI, YouTube Data API, Google Cloud
 Text-to-Speech, FFmpeg, Cloud Storage and YouTube OAuth. It ranks available
-popular videos by recent views-per-hour and view count; it does not guarantee
-that a topic will continue trending or that videos will receive views. Scripts
-must be original, and generated claims may still be inaccurate. Review policy,
-copyright, licensing and AI disclosure requirements before enabling automatic
-public uploads.
+popular videos by estimated average views per hour since publication and total
+view count. This is not a short-term view-growth measurement and does not
+guarantee that a topic will continue trending or that videos will receive
+views. Scripts must be original, and generated claims may still be inaccurate.
+Review policy, copyright, licensing and AI disclosure requirements before
+enabling automatic public uploads.
 
 ## What it does
 

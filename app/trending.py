@@ -88,12 +88,15 @@ def discover_trends(
                 "channel": str(snippet.get("channelTitle", ""))[:120],
                 "published_at": published.isoformat(),
                 "views": views,
-                "views_per_hour": round(views / hours_since_published, 2),
+                "average_views_per_hour": round(views / hours_since_published, 2),
                 "url": f"https://www.youtube.com/watch?v={quote(str(item.get('id', '')))}",
             }
         )
     trends.sort(
-        key=lambda trend: (trend["views_per_hour"], trend["views"]),
+        key=lambda trend: (
+            trend["average_views_per_hour"],
+            trend["views"],
+        ),
         reverse=True,
     )
     return trends[:12]
