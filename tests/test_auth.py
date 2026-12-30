@@ -1,0 +1,59 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from firebase_admin import auth as firebase_auth
+
+from app.auth import require_firebase_user, require_scheduler_identity
+
+
+class AuthTests(unittest.TestCase):
+    def test_firebase_user_must_be_allowlisted_and_verified(self):
+        with patch.dict(os.environ, {"ALLOWED_EMAILS": "owner@example.com"}), patch(
+            "app.auth.firebase_admin.get_app", return_value=object()
+        ), patch(
+            "app.auth.firebase_auth.verify_id_token",
+            return_value={
+                "email": "other@example.com",
+                "email_verified": True,
+            },
+        ):
+            with self.assertRaises(HTTPException) as error:
+                require_firebase_user("Bearer test-token")
+        self.assertEqual(error.exception.status_code, 403)
+
+    def test_firebase_user_is_accepted_when_allowlisted(self):
+        claims = {"email": "owner@example.com", "email_verified": True}
+        with patch.dict(os.environ, {"ALLOWED_EMAILS": " OWNER@example.com "}), patch(
+            "app.auth.firebase_admin.get_app", return_value=object()
+        ), patch("app.auth.firebase_auth.verify_id_token", return_value=claims):
+            self.assertEqual(require_firebase_user("Bearer test-token"), claims)
+
+    def test_invalid_firebase_token_is_rejected(self):
+        with patch(
+            "app.auth.firebase_admin.get_app", return_value=object()
+        ), patch(
+            "app.auth.firebase_auth.verify_id_token",
+            side_effect=firebase_auth.InvalidIdTokenError("invalid"),
+        ):
+            with self.assertRaises(HTTPException) as error:
+                require_firebase_user("Bearer invalid-token")
+        self.assertEqual(error.exception.status_code, 401)
+
+    def test_scheduler_token_must_match_configured_service_account(self):
+        claims = {"email": "unexpected@example.com", "email_verified": True}
+        environment = {
+            "JOB_OIDC_AUDIENCE": "https://service.example",
+            "SCHEDULER_SERVICE_ACCOUNT_EMAIL": "scheduler@example.com",
+        }
+        with patch.dict(os.environ, environment), patch(
+            "app.auth.id_token.verify_oauth2_token", return_value=claims
+        ):
+            with self.assertRaises(HTTPException) as error:
+                require_scheduler_identity("Bearer test-token")
+        self.assertEqual(error.exception.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,3 +7,5 @@ token.json
 client_secret*.json
 *.mp4
 *.png
+!web/icons/
+!web/icons/*.png

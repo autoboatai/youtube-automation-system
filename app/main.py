@@ -8,10 +8,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from google.cloud import storage
 from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
 
+from app.auth import require_firebase_user, require_scheduler_identity
 from app.market import analyze_market
 from app.render import render_videos
 from app.youtube import upload_private_video
@@ -102,8 +104,29 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/config")
+def web_config() -> dict[str, Any]:
+    config = {
+        "apiKey": os.getenv("FIREBASE_API_KEY"),
+        "authDomain": os.getenv("FIREBASE_AUTH_DOMAIN"),
+        "projectId": os.getenv("FIREBASE_PROJECT_ID"),
+        "appId": os.getenv("FIREBASE_APP_ID"),
+    }
+    if not all(config.values()):
+        raise HTTPException(status_code=503, detail="Mobile sign-in is not configured")
+    return {"firebase": config}
+
+
+@app.get("/api/me")
+def current_user(user: dict[str, Any] = Depends(require_firebase_user)) -> dict[str, str]:
+    return {"email": str(user["email"])}
+
+
 @app.post("/jobs/run")
-def run_job(request: RunRequest) -> dict[str, Any]:
+def run_job(
+    request: RunRequest,
+    _scheduler: dict[str, Any] = Depends(require_scheduler_identity),
+) -> dict[str, Any]:
     try:
         manifest = _read_manifest(request.manifest_uri)
     except (ValueError, json.JSONDecodeError) as exc:
@@ -115,8 +138,18 @@ def run_job(request: RunRequest) -> dict[str, Any]:
 
 
 @app.post("/jobs/render")
-def render_job(manifest: VideoManifest) -> dict[str, Any]:
+def render_job(
+    manifest: VideoManifest,
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
     try:
         return _process(manifest.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+app.mount(
+    "/",
+    StaticFiles(directory=Path(__file__).resolve().parent.parent / "web", html=True),
+    name="web",
+)

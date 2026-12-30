@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#101827">
+    <meta name="description" content="Create and review private YouTube market-analysis video drafts.">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icons/icon-192.png">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <link rel="stylesheet" href="/styles.css">
+    <title>Market Video Studio</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Market Video Studio home">
+        <img src="/icons/icon-192.png" alt="" width="40" height="40">
+        <span>Market Video Studio</span>
+      </a>
+      <div class="account">
+        <span id="account-label" class="account-label">Not signed in</span>
+        <button id="sign-in" class="button button-secondary" type="button">Sign in with Google</button>
+        <button id="sign-out" class="button button-secondary" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <p class="eyebrow">ANDROID-READY CONTROL PANEL</p>
+        <h1>Create a market video draft</h1>
+        <p>Send OHLC data to Google Cloud and make a vertical Short plus a 16:9 video. YouTube uploads stay private for review.</p>
+      </section>
+
+      <section class="card" aria-labelledby="job-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">NEW VIDEO JOB</p>
+            <h2 id="job-heading">Market data</h2>
+          </div>
+          <button id="load-sample" class="text-button" type="button">Load sample</button>
+        </div>
+
+        <label class="field">
+          <span>Manifest JSON</span>
+          <textarea id="manifest" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off"
+            placeholder="Paste a market manifest or choose a JSON file"></textarea>
+        </label>
+        <label class="field file-field">
+          <span>Or select a JSON file</span>
+          <input id="manifest-file" type="file" accept="application/json,.json">
+        </label>
+
+        <label class="upload-option">
+          <input id="youtube-upload" type="checkbox">
+          <span>
+            <strong>Upload both formats to YouTube as private drafts</strong>
+            <small>Requires YouTube OAuth setup. Public publishing is not enabled.</small>
+          </span>
+        </label>
+
+        <button id="create-job" class="button button-primary" type="button" disabled>
+          Create video drafts
+        </button>
+        <p id="status" class="status" role="status" aria-live="polite">Sign in with your allowed Google account to start.</p>
+      </section>
+
+      <section id="results-card" class="card results-card" aria-labelledby="results-heading" hidden>
+        <p class="eyebrow">JOB OUTPUT</p>
+        <h2 id="results-heading">Your video drafts</h2>
+        <div id="results"></div>
+      </section>
+
+      <p class="disclaimer">Educational historical-data review only. Verify your inputs and review each draft before publishing. Not financial advice.</p>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
