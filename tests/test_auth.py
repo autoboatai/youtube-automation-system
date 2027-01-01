@@ -62,6 +62,48 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(client.post("/api/trending/run", json={}).status_code, 401)
         self.assertEqual(client.get("/api/trending/latest").status_code, 401)
         self.assertEqual(client.post("/jobs/trending", json={}).status_code, 401)
+        self.assertEqual(client.get("/api/channel").status_code, 401)
+        self.assertEqual(client.get("/api/channel/videos").status_code, 401)
+        self.assertEqual(client.get("/api/channel/analytics").status_code, 401)
+        self.assertEqual(client.get("/api/channel/connect").status_code, 401)
+        self.assertEqual(
+            client.patch(
+                "/api/channel/videos/abcdefghijk",
+                json={
+                    "title": "Updated",
+                    "description": "",
+                    "tags": [],
+                    "privacy_status": "unlisted",
+                },
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.delete("/api/channel/videos/abcdefghijk").status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/channel/comments/parent-id/reply",
+                json={"text": "Reply"},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/channel/comments/parent-id/moderation",
+                json={"action": "rejected"},
+            ).status_code,
+            401,
+        )
+        callback = client.get(
+            "/api/channel/oauth/callback",
+            params={"state": "not-used", "error": "access_denied"},
+            follow_redirects=False,
+        )
+        self.assertEqual(callback.status_code, 303)
+        self.assertEqual(callback.headers["cache-control"], "no-store")
+        self.assertEqual(callback.headers["referrer-policy"], "no-referrer")
         self.assertEqual(
             client.post(
                 "/jobs/publish-video", json={"video_id": "video-id"}

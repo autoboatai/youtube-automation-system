@@ -1,4 +1,4 @@
-const CACHE_NAME = "market-video-studio-v3";
+const CACHE_NAME = "market-video-studio-v4";
 const APP_SHELL = [
   "/",
   "/app.js",

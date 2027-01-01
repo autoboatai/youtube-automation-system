@@ -6,21 +6,45 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Path as ApiPath, Query, Request
+from fastapi.responses import JSONResponse
 from google.cloud import storage
 from pydantic import BaseModel, Field, field_validator
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import RedirectResponse
 
 from app.auth import require_firebase_user, require_scheduler_identity
 from app.automation import publish_scheduled_video, run_daily_automation
 from app.market import analyze_market
 from app.render import render_videos
-from app.youtube import upload_private_video
+from app.youtube import (
+    YouTubeApiError,
+    delete_channel_video,
+    finish_channel_oauth,
+    get_channel_analytics,
+    get_channel_overview,
+    list_channel_videos,
+    list_video_comments,
+    moderate_video_comment,
+    reply_to_video_comment,
+    start_channel_oauth,
+    update_channel_video,
+    upload_private_video,
+)
 
 app = FastAPI(title="YouTube Market Video Automation", version="0.1.0")
+
+
+@app.exception_handler(YouTubeApiError)
+async def youtube_api_error_handler(
+    _request: Request,
+    exc: YouTubeApiError,
+) -> JSONResponse:
+    status_code = exc.status_code if 400 <= exc.status_code < 500 else 502
+    return JSONResponse(status_code=status_code, content={"detail": str(exc)})
 
 
 class RunRequest(BaseModel):
@@ -35,6 +59,40 @@ class TrendingRunRequest(BaseModel):
 
 class PublishVideoRequest(BaseModel):
     video_id: str = Field(min_length=6, max_length=20, pattern="^[A-Za-z0-9_-]+$")
+
+
+class ChannelVideoUpdateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(max_length=5000)
+    tags: list[str] = Field(max_length=15)
+    privacy_status: str = Field(pattern="^(private|unlisted|public)$")
+
+    @field_validator("title")
+    @classmethod
+    def normalize_title(cls, title: str) -> str:
+        title = title.strip()
+        if not title:
+            raise ValueError("Title must contain 1-100 characters")
+        return title
+
+    @field_validator("tags")
+    @classmethod
+    def validate_youtube_tags(cls, tags: list[str]) -> list[str]:
+        normalized = [tag.strip() for tag in tags]
+        if any(not tag for tag in normalized):
+            raise ValueError("tags must not contain empty values")
+        total_length = sum(map(len, normalized)) + max(0, len(normalized) - 1)
+        if total_length > 500:
+            raise ValueError("YouTube tags must total no more than 500 characters")
+        return normalized
+
+
+class CommentReplyRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+
+
+class CommentModerationRequest(BaseModel):
+    action: str = Field(pattern="^(published|heldForReview|rejected)$")
 
 
 class Candle(BaseModel):
@@ -154,6 +212,153 @@ def web_config() -> dict[str, Any]:
 @app.get("/api/me")
 def current_user(user: dict[str, Any] = Depends(require_firebase_user)) -> dict[str, str]:
     return {"email": str(user["email"])}
+
+
+@app.get("/api/channel")
+def channel_overview(
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    try:
+        return get_channel_overview()
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/channel/connect")
+def connect_channel(
+    user: dict[str, Any] = Depends(require_firebase_user),
+) -> JSONResponse:
+    try:
+        return JSONResponse(
+            content={"authorization_url": start_channel_oauth(str(user["uid"]))},
+            headers={"Cache-Control": "no-store"},
+        )
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="YouTube channel connection is not configured",
+        ) from exc
+
+
+def _channel_oauth_redirect(result: str) -> RedirectResponse:
+    response = RedirectResponse(
+        url=f"/?channel_connected={result}",
+        status_code=303,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.get("/api/channel/oauth/callback")
+def youtube_oauth_callback(
+    state: str = Query(min_length=1, max_length=3000),
+    code: str | None = Query(default=None, max_length=4096),
+    error: str | None = Query(default=None, max_length=200),
+) -> RedirectResponse:
+    if error or not code:
+        return _channel_oauth_redirect("denied")
+    try:
+        finish_channel_oauth(state, code)
+    except ValueError:
+        return _channel_oauth_redirect("failed")
+    return _channel_oauth_redirect("success")
+
+
+@app.get("/api/channel/videos")
+def channel_videos(
+    max_results: int = Query(default=25, ge=1, le=50),
+    page_token: str | None = Query(default=None, max_length=500),
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    try:
+        return list_channel_videos(max_results, page_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.patch("/api/channel/videos/{video_id}")
+def edit_channel_video(
+    video_id: Annotated[
+        str,
+        ApiPath(min_length=6, max_length=20, pattern="^[A-Za-z0-9_-]+$"),
+    ],
+    request: ChannelVideoUpdateRequest,
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    try:
+        return update_channel_video(
+            video_id=video_id,
+            title=request.title,
+            description=request.description,
+            tags=request.tags,
+            privacy_status=request.privacy_status,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/channel/videos/{video_id}")
+def remove_channel_video(
+    video_id: Annotated[
+        str,
+        ApiPath(min_length=6, max_length=20, pattern="^[A-Za-z0-9_-]+$"),
+    ],
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, bool]:
+    delete_channel_video(video_id)
+    return {"deleted": True}
+
+
+@app.get("/api/channel/videos/{video_id}/comments")
+def channel_video_comments(
+    video_id: Annotated[
+        str,
+        ApiPath(min_length=6, max_length=20, pattern="^[A-Za-z0-9_-]+$"),
+    ],
+    page_token: str | None = Query(default=None, max_length=500),
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    return list_video_comments(video_id, page_token)
+
+
+@app.post("/api/channel/comments/{comment_id}/reply")
+def add_channel_comment_reply(
+    comment_id: Annotated[
+        str,
+        ApiPath(min_length=6, max_length=200, pattern="^[A-Za-z0-9_-]+$"),
+    ],
+    request: CommentReplyRequest,
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    try:
+        return reply_to_video_comment(comment_id, request.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/channel/comments/{comment_id}/moderation")
+def moderate_channel_comment(
+    comment_id: Annotated[
+        str,
+        ApiPath(min_length=6, max_length=200, pattern="^[A-Za-z0-9_-]+$"),
+    ],
+    request: CommentModerationRequest,
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, bool]:
+    moderate_video_comment(comment_id, request.action)
+    return {"updated": True}
+
+
+@app.get("/api/channel/analytics")
+def channel_analytics(
+    days: int = Query(default=28),
+    _user: dict[str, Any] = Depends(require_firebase_user),
+) -> dict[str, Any]:
+    try:
+        return get_channel_analytics(days)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/jobs/run")

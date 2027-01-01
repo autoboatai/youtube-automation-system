@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#101827">
-    <meta name="description" content="Create and review private YouTube market-analysis video drafts.">
+    <meta name="description" content="Create video drafts and manage your YouTube channel from Android.">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" href="/icons/icon-192.png">
     <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -109,6 +109,63 @@
         <p id="trend-status" class="status" role="status" aria-live="polite">
           Sign in and configure public auto-publishing to run this workflow.
         </p>
+      </section>
+
+      <section class="card automation-card" aria-labelledby="channel-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">YOUTUBE CHANNEL CONTROLS</p>
+            <h2 id="channel-heading">Channel management</h2>
+          </div>
+          <button id="connect-channel" class="button button-secondary" type="button" disabled>
+            Connect channel
+          </button>
+        </div>
+        <p class="automation-copy">
+          Connect the channel owner’s Google account to manage videos and comments,
+          change visibility, and view channel analytics from this Android app.
+          Video deletion and comment moderation require confirmation.
+          Connect a Google account with one YouTube channel; only one channel
+          can be managed at a time.
+        </p>
+        <p id="channel-status" class="status" role="status" aria-live="polite">
+          Sign in to connect your YouTube channel.
+        </p>
+        <div id="channel-summary" class="channel-summary" hidden></div>
+        <div id="channel-controls" hidden>
+          <div class="section-heading channel-toolbar">
+            <h3>Analytics</h3>
+            <label class="inline-field">
+              <span>Period</span>
+              <select id="analytics-days">
+                <option value="7">7 days</option>
+                <option value="28" selected>28 days</option>
+                <option value="90">90 days</option>
+              </select>
+            </label>
+            <button id="load-analytics" class="button button-secondary" type="button">
+              Load analytics
+            </button>
+          </div>
+          <div id="analytics-results" class="analytics-grid"></div>
+          <div class="section-heading channel-toolbar">
+            <h3>Your videos</h3>
+            <button id="refresh-videos" class="button button-secondary" type="button">
+              Refresh
+            </button>
+          </div>
+          <div id="channel-videos"></div>
+          <button id="more-videos" class="button button-secondary" type="button" hidden>
+            Load more videos
+          </button>
+        </div>
+        <section id="channel-comments" class="channel-comments" aria-labelledby="comments-heading" hidden>
+          <h3 id="comments-heading">Video comments</h3>
+          <div id="channel-comment-list"></div>
+          <button id="more-comments" class="button button-secondary" type="button" hidden>
+            Load more comments
+          </button>
+        </section>
       </section>
 
       <section id="results-card" class="card results-card" aria-labelledby="results-heading" hidden>

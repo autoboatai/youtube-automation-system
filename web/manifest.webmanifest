@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Market Video Studio",
   "short_name": "Market Studio",
-  "description": "Create and review private market-analysis video drafts.",
+  "description": "Create video drafts and manage your YouTube channel.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

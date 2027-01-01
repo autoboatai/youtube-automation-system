@@ -9,12 +9,10 @@ from urllib.parse import quote
 
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
-from googleapiclient.discovery import build
-from google.oauth2.credentials import Credentials
-from google.cloud import secretmanager
+
+from app.youtube import youtube_client
 
 
-YOUTUBE_READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 GEMINI_SYSTEM_PROMPT = """
 You are an original educational YouTube writer. Use trend titles and public
 statistics only to choose a broad topic and understand audience interest.
@@ -27,25 +25,6 @@ legal, financial, political persuasion, and breaking-news claims. If a claim
 cannot be supported by the supplied trend context, omit it or clearly frame it
 as general explanation. Return only the requested JSON object.
 """.strip()
-
-
-def youtube_client() -> Any:
-    project_id = os.environ["GOOGLE_CLOUD_PROJECT"]
-    secret_name = os.environ["YOUTUBE_OAUTH_SECRET_NAME"]
-    secret_path = f"projects/{project_id}/secrets/{secret_name}/versions/latest"
-    secret_client = secretmanager.SecretManagerServiceClient()
-    payload = secret_client.access_secret_version(
-        request={"name": secret_path}
-    ).payload.data.decode("utf-8")
-    credential_data = json.loads(payload)
-    credentials = Credentials.from_authorized_user_info(
-        credential_data,
-        scopes=[
-            "https://www.googleapis.com/auth/youtube.upload",
-            YOUTUBE_READ_SCOPE,
-        ],
-    )
-    return build("youtube", "v3", credentials=credentials, cache_discovery=False)
 
 
 def discover_trends(

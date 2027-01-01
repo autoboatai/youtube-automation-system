@@ -18,6 +18,18 @@ views. Scripts must be original, and generated claims may still be inaccurate.
 Review policy, copyright, licensing and AI disclosure requirements before
 enabling automatic public uploads.
 
+The Android control panel can connect the channel owner's Google account,
+browse and edit channel videos, change visibility, delete videos after a
+confirmation, reply to and moderate comments, and view 7/28/90-day analytics.
+YouTube OAuth credentials stay in Secret Manager; the phone never receives
+channel access tokens. These controls cover features supported by the YouTube
+Data and Analytics APIs, not every YouTube Studio setting. One YouTube channel
+can be connected at a time; reconnecting replaces the channel used by all
+allowlisted app users. Connect a Google account that exposes only one channel;
+accounts with multiple channels are rejected rather than choosing one silently.
+Channel controls are manual from the Android panel; only the separately
+configured daily trend workflow runs unattended.
+
 ## What it does
 
 1. Accepts a manifest containing a title, symbol, tags, and at least five OHLC
@@ -66,6 +78,12 @@ Cloud Scheduler job runs the daily workflow automatically; an Android run-now
 uses the same daily lock and therefore prevents another scheduled or manual run
 that UTC day.
 
+After the YouTube OAuth client and callback URL are configured, tap
+**Connect channel** from the Android panel and consent as the channel owner.
+The signed-in Firebase account must be on `ALLOWED_EMAILS`; it can be different
+from the Google account that owns the YouTube channel. Video deletion and
+comment approval/hold/rejection ask for confirmation in the app.
+
 ## Deploy to Google Cloud
 
 Prerequisites: a Google Cloud project with billing enabled, `gcloud`, Docker,
@@ -88,7 +106,7 @@ gcloud services enable \
   run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
   storage.googleapis.com texttospeech.googleapis.com secretmanager.googleapis.com \
   cloudscheduler.googleapis.com cloudtasks.googleapis.com \
-  youtube.googleapis.com identitytoolkit.googleapis.com \
+  youtube.googleapis.com youtubeanalytics.googleapis.com identitytoolkit.googleapis.com \
   aiplatform.googleapis.com
 
 gcloud iam service-accounts create "$RUNTIME_SA"
@@ -189,23 +207,50 @@ downloaded or generated stock footage.
 
 1. Enable Google as a Firebase login provider as described above. In Vertex AI,
    ensure Gemini is available in the selected location and review its pricing.
-2. Configure a YouTube OAuth consent screen and desktop OAuth client. Run
-   `python scripts/oauth_authorize.py` again on a trusted machine and grant
-   **YouTube upload and YouTube read-only** scopes. This read scope is necessary
-   for the popular-video query. Put the newly generated authorized-user JSON in
-   a new Secret Manager secret version:
+2. Configure the YouTube Data API and YouTube Analytics API, then create a
+   **Web application** OAuth client. After deploying Cloud Run, set its
+   authorized redirect URI to
+   `${SERVICE_URL}/api/channel/oauth/callback`. Save the downloaded client JSON
+   locally; do not commit it. The OAuth consent screen must request
+   **YouTube upload, YouTube read-only, YouTube force-ssl, and YouTube Analytics
+   read-only** access. Google may require verification for these sensitive
+   scopes.
 
    ```bash
-   python scripts/oauth_authorize.py
+   gcloud secrets create youtube-oauth-client --replication-policy=automatic
+   gcloud secrets versions add youtube-oauth-client --data-file=client_secret.json
+   gcloud secrets create youtube-oauth-state-key --replication-policy=automatic
+   openssl rand -hex 32 > /tmp/youtube-oauth-state-key
+   gcloud secrets versions add youtube-oauth-state-key \
+     --data-file=/tmp/youtube-oauth-state-key
+   rm /tmp/youtube-oauth-state-key
    if ! gcloud secrets describe youtube-oauth-json >/dev/null 2>&1; then
      gcloud secrets create youtube-oauth-json --replication-policy=automatic
    fi
-   gcloud secrets versions add youtube-oauth-json --data-file=token.json
    ```
 
-   Grant the Cloud Run runtime service account access to that secret using the
-   command in the OAuth section below. Older upload-only tokens must be
-   reauthorized to add read access.
+   Allow the Cloud Run runtime identity to read the OAuth client and signing
+   key, and to read/add authorized-user token versions:
+
+   ```bash
+   for secret in youtube-oauth-client youtube-oauth-state-key youtube-oauth-json; do
+     gcloud secrets add-iam-policy-binding "$secret" \
+       --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+       --role="roles/secretmanager.secretAccessor" \
+       --project="$PROJECT_ID"
+   done
+   gcloud secrets add-iam-policy-binding youtube-oauth-json \
+     --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+     --role="roles/secretmanager.secretVersionAdder" \
+     --project="$PROJECT_ID"
+   gcloud run services update "$SERVICE" --region="$REGION" \
+     --update-env-vars="YOUTUBE_OAUTH_SECRET_NAME=youtube-oauth-json,YOUTUBE_OAUTH_CLIENT_SECRET_NAME=youtube-oauth-client,YOUTUBE_OAUTH_STATE_SECRET_NAME=youtube-oauth-state-key,YOUTUBE_OAUTH_REDIRECT_URI=${SERVICE_URL}/api/channel/oauth/callback"
+   ```
+
+   Open the Android PWA, sign in, tap **Connect channel**, and approve access
+   while signed into the channel owner's Google account. The callback stores
+   the refresh token as a new Secret Manager version. Older upload-only grants
+   must be reconnected to grant the channel-management and analytics scopes.
 3. Confirm YouTube upload permissions and API quota for the Cloud project.
    YouTube may restrict public uploads from unverified API projects; Google
    OAuth consent testing-mode refresh tokens can also expire. Complete any
@@ -277,46 +322,12 @@ TTS and YouTube API quota/billing may apply.
 
 ## OAuth and optional private manifest uploads
 
-Uploads are disabled in the sample manifest. YouTube requires a user OAuth
-consent flow; a Google Cloud service account alone cannot upload to a personal
-YouTube channel.
-
-1. Configure the YouTube Data API v3 and an OAuth consent screen in the Google
-   Cloud project. Create an OAuth client for a desktop app and download its
-   client JSON to a trusted local machine. Never commit that file.
-2. On a trusted machine, install `requirements.txt`, place the downloaded OAuth
-   client file at `client_secret.json`, and run
-   `python scripts/oauth_authorize.py`. Complete consent as the channel owner.
-   The script requests YouTube upload and read-only scopes and writes a private
-   `token.json`; do not commit either JSON file.
-3. Create the Secret Manager secret and add the token:
-
-   ```bash
-   gcloud secrets create youtube-oauth-json --replication-policy=automatic
-   gcloud secrets versions add youtube-oauth-json --data-file=token.json
-   ```
-
-4. Grant the Cloud Run runtime service account
-   `roles/secretmanager.secretAccessor` on that one secret and configure
-   `YOUTUBE_OAUTH_SECRET_NAME=youtube-oauth-json` on the service.
-
-   ```bash
-   gcloud secrets add-iam-policy-binding youtube-oauth-json \
-     --member="serviceAccount:${RUNTIME_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-     --role="roles/secretmanager.secretAccessor" \
-     --project="$PROJECT_ID"
-   gcloud run services update "$SERVICE" --region="$REGION" \
-     --update-env-vars="YOUTUBE_OAUTH_SECRET_NAME=youtube-oauth-json"
-   ```
-
-5. Set `upload_to_youtube` to `true` in a manifest only if you want that
-   manifest-based workflow to upload private videos. Review them in YouTube
-   Studio and publish them manually. This path does not change the
-   trend-automation workflow's public privacy setting.
-
-OAuth refresh tokens are sensitive credentials. Rotate/revoke them if exposed.
-The repo contains no credentials. The YouTube API may apply quotas or additional
-channel eligibility requirements.
+Manifest uploads remain disabled by default. When explicitly enabled, they
+still upload private drafts. YouTube OAuth requires the channel owner's consent;
+a Google Cloud service account alone cannot manage a personal YouTube channel.
+OAuth refresh tokens are stored in Secret Manager and never sent to the phone.
+Revoke the Google grant and rotate secrets if they are exposed. API quota,
+channel eligibility and Google OAuth app verification requirements may apply.
 
 ## Request format
 
